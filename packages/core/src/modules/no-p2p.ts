@@ -3,7 +3,8 @@ import { noop } from 'foxts/noop';
 import type { ModuleMeta } from '../types';
 import type { Logger } from '../logger';
 import { defineReadonlyProperty } from '../utils/define-readonly-property';
-import { createCDNUtil, type CdnUtilHooks } from '../utils/get-cdn-url';
+import { createCDNUtil, isP2PRedirect, type CdnUtilHooks } from '../utils/get-cdn-url';
+import { getUrlFromRequest } from '../utils/get-url-from-request';
 import { never } from 'foxts/guard';
 import { createRetrieKeywordFilter } from 'foxts/retrie';
 import { onDOMContentLoaded } from '../utils/on-load-event';
@@ -56,7 +57,7 @@ export default function noP2P(logger: Logger, cdnHooksRef?: { current?: CdnUtilH
   return {
     name: 'no-p2p',
     description: '防止叔叔用 P2P CDN 省下纸钱',
-    any({ onXhrOpen, onBeforeFetch, onXhrResponse }) {
+    any({ onXhrOpen, onBeforeFetch, onXhrResponse, onResponse }) {
       class MockPCDNLoader { }
 
       class MockBPP2PSDK {
@@ -158,6 +159,53 @@ export default function noP2P(logger: Logger, cdnHooksRef?: { current?: CdnUtilH
         }
 
         return fetchArgs;
+      });
+
+      const MAX_REDIRECT_RETRIES = 4;
+
+      onResponse(async (resp, fetchArgs, $fetch) => {
+        let currentResp = resp;
+        let currentInput = fetchArgs[0];
+        const tried = new Set<string>();
+
+        for (let attempt = 0; attempt < MAX_REDIRECT_RETRIES && isP2PRedirect(currentResp); attempt++) {
+          const reqUrl = getUrlFromRequest(currentInput);
+          if (!reqUrl || isKnownNonVideoUrl(reqUrl)) {
+            break;
+          }
+          let currentHost: string;
+          try {
+            currentHost = new URL(reqUrl).hostname;
+          } catch {
+            break;
+          }
+          tried.add(currentHost);
+          cdnUtil.markRedirectedHost(currentHost);
+          currentResp.body?.cancel().catch(noop);
+          logger.warn('[no-p2p] P2P redirect detected in fetch, retrying on another host', {
+            from: currentHost,
+            to: currentResp.url
+          });
+
+          const nextUrl = replaceCdnUrl(reqUrl, 'fetch P2P redirect fallback');
+          let nextHost: string;
+          try {
+            nextHost = new URL(nextUrl).hostname;
+          } catch {
+            break;
+          }
+          if (tried.has(nextHost)) {
+            break;
+          }
+
+          const nextInput = typeof currentInput === 'string' || 'href' in currentInput
+            ? nextUrl
+            : new Request(nextUrl, currentInput);
+          currentInput = nextInput;
+          currentResp = await $fetch(nextInput, fetchArgs[1]);
+        }
+
+        return currentResp;
       });
     }
   };

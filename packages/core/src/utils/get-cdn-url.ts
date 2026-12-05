@@ -40,6 +40,9 @@ const knownP2pCdnDomainPattern = createRetrieKeywordFilter([
   'szbdyd.com',
   '.nexusedgeio.com',
   '.ahdohpiechei.com', // 七牛云 PCDN
+  '.mountaintoys.cn',
+  '.bvmlt.top',
+  'yirujs.com',
 
   'upos-sz-mirror14b.bilivideo.com' // mirror type, upgcxcode, but it has no valid SSL cert, its SSL cert is for PCDN (*.bilivideo.cn)
 ]);
@@ -53,6 +56,18 @@ export function isP2PCDNDomain(hostname: string): boolean {
   // pattern: *-*302*.*
   const subdomain = split0th(hostname, '.');
   return subdomain.includes('302');
+}
+
+/** Whether a followed redirect landed on a known P2P / PCDN domain */
+export function isP2PRedirect(response: Pick<Response, 'redirected' | 'url'>): boolean {
+  if (!response.redirected) {
+    return false;
+  }
+  try {
+    return isP2PCDNDomain(new URL(response.url).hostname);
+  } catch {
+    return false;
+  }
 }
 
 export interface CdnUrlData {
@@ -70,6 +85,7 @@ export function createCDNUtil(logger: Logger, hooksRef?: { current?: CdnUtilHook
   // All upgcxcode hosts are interchangeable, so we collect them here
   const mirror_type_upgcxcode_hosts = new Set<string>();
   const bcache_type_upgcxcode_hosts = new Set<string>();
+  const redirectedP2pHosts = new Set<string>();
 
   const cdnDatas = flru<CdnUrlData>(200);
 
@@ -137,19 +153,31 @@ export function createCDNUtil(logger: Logger, hooksRef?: { current?: CdnUtilHook
       const pending = pendingProbe;
       pendingProbe = null; // 先清后探：幂等
       probe.ensureProbe(pending.hosts, pending.sampleUrl);
+    },
+    markRedirectedHost(hostname: string) {
+      redirectedP2pHosts.add(hostname);
+      mirror_type_upgcxcode_hosts.delete(hostname);
     }
   };
 
   // upgcxcode 路径/签名跨镜像宿主可互换：探测缓存有效时固定换到最优宿主，否则回退上游随机
   // C 项加固：scheme/port 恒取候选 URL（收集期已 https 化），不继承 incoming——http incoming 不产 http 镜像
   function selectMirrorUrl(candidates: string[], _incomingUrl: string | URL): string {
+    const usable = candidates.filter((candidate) => {
+      try {
+        return !redirectedP2pHosts.has(new URL(candidate).hostname);
+      } catch {
+        return true;
+      }
+    });
+    const pool = usable.length > 0 ? usable : candidates;
     const best = hooksRef?.current?.probe?.getBestHost();
-    if (best) {
-      const url = new URL(pickOne(candidates));
+    if (best && !redirectedP2pHosts.has(best.host)) {
+      const url = new URL(pickOne(pool));
       url.hostname = best.host;
       return url.href;
     }
-    return pickOne(candidates);
+    return pickOne(pool);
   }
 
   function extractCDNFromVideoOrAudio(data: unknown[]) {

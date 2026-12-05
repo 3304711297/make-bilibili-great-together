@@ -1,4 +1,4 @@
-import type { ProbeFetch } from '@mbgt/core';
+import { isP2PRedirect, type ProbeFetch } from '@mbgt/core';
 
 // GM_xmlhttpRequest 通道：绕 CORS（meta 已 @connect bilivideo.com）且绕开页面 fetch hook
 export function createGMProbeFetch(): ProbeFetch {
@@ -11,7 +11,14 @@ export function createGMProbeFetch(): ProbeFetch {
         url,
         headers: { Range: 'bytes=0-1023' },
         timeout: timeoutMs,
-        onload: () => resolve({ ok: true, ms: Math.round(performance.now() - started) }),
+        onload: (res) => {
+          const finalUrl = res && typeof res === 'object' && 'finalUrl' in res && typeof res.finalUrl === 'string' ? res.finalUrl : '';
+          if (finalUrl && isP2PRedirect({ redirected: finalUrl !== url, url: finalUrl })) {
+            resolve({ ok: false, ms: Math.round(performance.now() - started) });
+            return;
+          }
+          resolve({ ok: true, ms: Math.round(performance.now() - started) });
+        },
         onerror: () => resolve({ ok: false, ms: Math.round(performance.now() - started) }),
         ontimeout: () => resolve({ ok: false, ms: timeoutMs })
       });

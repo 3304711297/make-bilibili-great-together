@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 // 以 Step 1 探明的实际导出为准，典型形态：
-import { isP2PCDNDomain } from '../src/utils/get-cdn-url';
-import { createCDNUtil } from '../src/utils/get-cdn-url';
+import { isP2PCDNDomain, isP2PRedirect, createCDNUtil } from '../src/utils/get-cdn-url';
 import type { CdnUtilHooks } from '../src/utils/get-cdn-url';
 import type { MinimalConsole } from '../src/logger';
 
@@ -11,10 +10,29 @@ describe('isP2PCDNDomain', () => {
     expect(isP2PCDNDomain('xy.mcdn.bilivideo.com')).toBe(true);
     expect(isP2PCDNDomain('upos-sz-mirror14b.bilivideo.com')).toBe(true);
     expect(isP2PCDNDomain('xxx.szbdyd.com')).toBe(true);
+    expect(isP2PCDNDomain('cdn1.yirujs.com')).toBe(true);
+    expect(isP2PCDNDomain('node.mountaintoys.cn')).toBe(true);
+    expect(isP2PCDNDomain('node.bvmlt.top')).toBe(true);
   });
   it('正常镜像不是 P2P', () => {
     expect(isP2PCDNDomain('upos-sz-mirrorali.bilivideo.com')).toBe(false);
     expect(isP2PCDNDomain('upos-sz-mirror08c.bilivideo.com')).toBe(false);
+  });
+});
+
+describe('isP2PRedirect', () => {
+  it('未重定向返回 false', () => {
+    expect(isP2PRedirect({ redirected: false, url: 'https://cdn1.yirujs.com/video.m4s' })).toBe(false);
+  });
+  it('重定向到已知 P2P/PCDN 域名返回 true', () => {
+    expect(isP2PRedirect({ redirected: true, url: 'https://cdn1.yirujs.com/video.m4s' })).toBe(true);
+    expect(isP2PRedirect({ redirected: true, url: 'https://xy.mcdn.bilivideo.com/video.m4s' })).toBe(true);
+  });
+  it('重定向到正常镜像返回 false', () => {
+    expect(isP2PRedirect({ redirected: true, url: 'https://upos-sz-mirrorali.bilivideo.com/video.m4s' })).toBe(false);
+  });
+  it('非法 URL 返回 false', () => {
+    expect(isP2PRedirect({ redirected: true, url: 'not-a-url' })).toBe(false);
   });
 });
 
@@ -111,6 +129,20 @@ describe('pendingProbe 首载补探（Plan 5 冻结#1）', () => {
     const out = util.getReplacementCdnUrl(httpIncoming, 't');
     expect(out.startsWith('https://upos-sz-mirrortest02.bilivideo.com/upgcxcode/')).toBe(true);
     expect(out.endsWith('/upgcxcode/9/9/x/x.m4s?os=upos&trid=1')).toBe(true);
+  });
+
+  it('markRedirectedHost：被标记为 P2P 重定向的宿主不再被选中（含 probe 最优宿主与候选）', () => {
+    const probe = { ensureProbe: () => {}, getBestHost: () => ({ host: 'upos-sz-mirrortest01.bilivideo.com', expiresAt: Date.now() + 300_000 }), getStatus: () => null, destroy: () => {} };
+    const util = createCDNUtil(logger2(), { current: { probe } });
+    util.saveAndParsePlayerInfo({
+      data: { dash: { video: [{
+        baseUrl: 'https://upos-sz-mirrortest01.bilivideo.com/upgcxcode/9/9/x/x.m4s?os=upos&trid=1',
+        backup_url: ['https://upos-sz-mirrortest02.bilivideo.com/upgcxcode/9/9/x/x.m4s?os=upos&trid=1']
+      }], audio: [] } }
+    }, 't');
+    util.markRedirectedHost('upos-sz-mirrortest01.bilivideo.com');
+    const out = util.getReplacementCdnUrl('https://upos-sz-mirrortest01.bilivideo.com/upgcxcode/9/9/x/x.m4s?os=upos&trid=1', 't');
+    expect(out).toContain('upos-sz-mirrortest02.bilivideo.com');
   });
 });
 
