@@ -17,7 +17,7 @@
     "@rollup/plugin-typescript": "^12.3.1",
     "adm-zip": "^0.6.1",
     "preact": "11.3.0",
-    "rollup": "^4.68.9",
+    "rollup": "^4.70.1",
     "typescript": "^5.5.0"
   }
 }
