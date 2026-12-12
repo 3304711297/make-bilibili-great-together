@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 // 以 Step 1 探明的实际导出为准，典型形态：
-import { isP2PCDNDomain, isP2PRedirect, createCDNUtil } from '../src/utils/get-cdn-url';
+import { isAkamaiHost, isP2PCDNDomain, isP2PRedirect, createCDNUtil } from '../src/utils/get-cdn-url';
 import type { CdnUtilHooks } from '../src/utils/get-cdn-url';
 import type { MinimalConsole } from '../src/logger';
 
@@ -33,6 +33,39 @@ describe('isP2PRedirect', () => {
   });
   it('非法 URL 返回 false', () => {
     expect(isP2PRedirect({ redirected: true, url: 'not-a-url' })).toBe(false);
+  });
+  it('opaqueredirect 或 3xx 状态码返回 true', () => {
+    expect(isP2PRedirect({ type: 'opaqueredirect', status: 0, redirected: false, url: '' })).toBe(true);
+    for (const status of [301, 302, 303, 307, 308]) {
+      expect(isP2PRedirect({ status, redirected: false, url: 'https://upos-sz-mirrorali.bilivideo.com/video.m4s' })).toBe(true);
+    }
+    expect(isP2PRedirect({ status: 200, redirected: false, url: 'https://upos-sz-mirrorali.bilivideo.com/video.m4s' })).toBe(false);
+  });
+});
+
+describe('isAkamaiHost', () => {
+  it('识别 Akamai 域名与非 Akamai 域名', () => {
+    expect(isAkamaiHost('upos-hz-mirrorakam.akamaized.net')).toBe(true);
+    expect(isAkamaiHost('upos-sz-mirrorali.bilivideo.com')).toBe(false);
+  });
+});
+
+describe('mirrorRegex 连字符宿主兼容', () => {
+  it('包含连字符的 mirror 宿主也能被识别为镜像候选', () => {
+    const util = createCDNUtil(logger2());
+    util.saveAndParsePlayerInfo({
+      data: {
+        dash: {
+          video: [{
+            baseUrl: 'https://xy.mcdn.bilivideo.com/upgcxcode/9/9/x/x.m4s?os=mcdn&trid=1',
+            backupUrl: ['https://upos-sz-mirrorcos-01.bilivideo.com/upgcxcode/9/9/x/x.m4s?os=upos&trid=1']
+          }],
+          audio: []
+        }
+      }
+    }, 't');
+    const out = util.getReplacementCdnUrl('https://xy.mcdn.bilivideo.com/upgcxcode/9/9/x/x.m4s?os=mcdn&trid=1', 't');
+    expect(out).toBe('https://upos-sz-mirrorcos-01.bilivideo.com/upgcxcode/9/9/x/x.m4s?os=upos&trid=1');
   });
 });
 

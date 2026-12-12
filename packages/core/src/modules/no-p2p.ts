@@ -3,7 +3,7 @@ import { noop } from 'foxts/noop';
 import type { ModuleMeta } from '../types';
 import type { Logger } from '../logger';
 import { defineReadonlyProperty } from '../utils/define-readonly-property';
-import { createCDNUtil, isP2PRedirect, type CdnUtilHooks } from '../utils/get-cdn-url';
+import { createCDNUtil, isAkamaiHost, isP2PRedirect, type CdnUtilHooks } from '../utils/get-cdn-url';
 import { getUrlFromRequest } from '../utils/get-url-from-request';
 import { never } from 'foxts/guard';
 import { createRetrieKeywordFilter } from 'foxts/retrie';
@@ -144,18 +144,33 @@ export default function noP2P(logger: Logger, cdnHooksRef?: { current?: CdnUtilH
 
       onBeforeFetch((fetchArgs: [RequestInfo | URL, RequestInit?]) => {
         let input = fetchArgs[0];
+        let targetUrl: string | undefined;
         if (typeof input === 'string' || 'href' in input) { // string | URL
           if (!isKnownNonVideoUrl(input)) {
-            input = replaceCdnUrl(input, 'fetch');
+            targetUrl = replaceCdnUrl(input, 'fetch');
+            input = targetUrl;
             fetchArgs[0] = input;
           }
         } else if ('url' in input) { // Request
           if (!isKnownNonVideoUrl(input.url)) {
-            input = new Request(replaceCdnUrl(input.url, 'fetch'), input);
+            targetUrl = replaceCdnUrl(input.url, 'fetch');
+            input = new Request(targetUrl, input);
             fetchArgs[0] = input;
           }
         } else {
           never(input, 'fetchArgs[0]');
+        }
+
+        if (targetUrl !== undefined) {
+          try {
+            const targetHost = new URL(targetUrl).hostname;
+            // Only Akamai is allowed to redirect to an edge; non-Akamai hosts use `manual` so the
+            // browser stops at the 3xx (`opaqueredirect`) without ever contacting a PCDN target
+            fetchArgs[1] = {
+              ...fetchArgs[1],
+              redirect: isAkamaiHost(targetHost) ? 'follow' : 'manual'
+            };
+          } catch { /* ignore invalid URL */ }
         }
 
         return fetchArgs;
@@ -184,7 +199,7 @@ export default function noP2P(logger: Logger, cdnHooksRef?: { current?: CdnUtilH
           currentResp.body?.cancel().catch(noop);
           logger.warn('[no-p2p] P2P redirect detected in fetch, retrying on another host', {
             from: currentHost,
-            to: currentResp.url
+            to: currentResp.type === 'opaqueredirect' ? 'opaqueredirect' : currentResp.url
           });
 
           const nextUrl = replaceCdnUrl(reqUrl, 'fetch P2P redirect fallback');
@@ -201,8 +216,12 @@ export default function noP2P(logger: Logger, cdnHooksRef?: { current?: CdnUtilH
           const nextInput = typeof currentInput === 'string' || 'href' in currentInput
             ? nextUrl
             : new Request(nextUrl, currentInput);
+          const nextInit: RequestInit = {
+            ...fetchArgs[1],
+            redirect: isAkamaiHost(nextHost) ? 'follow' : 'manual'
+          };
           currentInput = nextInput;
-          currentResp = await $fetch(nextInput, fetchArgs[1]);
+          currentResp = await $fetch(nextInput, nextInit);
         }
 
         return currentResp;

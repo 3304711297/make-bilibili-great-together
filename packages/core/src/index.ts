@@ -20,7 +20,7 @@ export {
   PROBE_TIMEOUT_MS, PROBE_CACHE_TTL_MS, CDN_PROBE_STATUS_KEY,
   type ProbeFetch, type CdnProbeResult, type CdnProbeStatus, type CdnProbe, createCdnProbe
 } from './features/cdn-probe/probe';
-export { isP2PCDNDomain, isP2PRedirect, type CdnUtilHooks } from './utils/get-cdn-url';
+export { isAkamaiHost, isP2PCDNDomain, isP2PRedirect, type CdnUtilHooks } from './utils/get-cdn-url';
 export {
   buildModuleRows, STATS_LABELS, buildStatsView, filterExportableKeys, validateImportPayload,
   type ModuleRow

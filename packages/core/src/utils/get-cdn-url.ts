@@ -30,7 +30,7 @@ const FALLBACK_CDN_HOST = 'upos-sz-mirrorali.bilivideo.com';
 
 const MCDN_UPGCXCODE_URL_HOSTNAME_TO_BE_REPLACED = 'make-bilibili-great-than-ever-before.secret-internal-do-not-use-or-you-will-be-fired.nxdomain.skk.moe';
 
-const mirrorRegex = /^https?:\/\/(?:upos-\w+-(?!302)\w+|(?:upos|proxy)-tf-[^/]+)\.(?:bilivideo|akamaized)\.(?:com|net)\/upgcxcode/;
+const mirrorRegex = /^https?:\/\/(?:upos-\w+-(?!302)[\w-]+|(?:upos|proxy)-tf-[^/]+)\.(?:bilivideo|akamaized)\.(?:com|net)\/upgcxcode/;
 const mCdnTfRegex = /^https?:\/\/(?:(?:\d{1,3}\.){3}\d{1,3}|[^/]+\.mcdn\.bilivideo\.(?:com|cn|net))(?::\d{1,5})?\/v\d\/resource/;
 
 const knownP2pCdnDomainPattern = createRetrieKeywordFilter([
@@ -58,8 +58,22 @@ export function isP2PCDNDomain(hostname: string): boolean {
   return subdomain.includes('302');
 }
 
-/** Whether a followed redirect landed on a known P2P / PCDN domain */
-export function isP2PRedirect(response: Pick<Response, 'redirected' | 'url'>): boolean {
+export function isAkamaiHost(hostname: string): boolean {
+  return hostname.endsWith('.akamaized.net');
+}
+
+/** Whether a response is a blocked redirect: an opaque manual redirect, or a followed redirect landing on a known P2P / PCDN domain */
+export function isP2PRedirect(response: Pick<Response, 'redirected' | 'url'> & Partial<Pick<Response, 'type' | 'status'>>): boolean {
+  if (
+    response.type === 'opaqueredirect'
+    || response.status === 301
+    || response.status === 302
+    || response.status === 303
+    || response.status === 307
+    || response.status === 308
+  ) {
+    return true;
+  }
   if (!response.redirected) {
     return false;
   }

@@ -124,4 +124,56 @@ describe('no-p2p P2P redirect defusal', () => {
     expect(out.redirected).toBe(false);
     core.onUnload();
   });
+
+  it('非 Akamai 视频宿主强制 redirect: manual；收到 opaqueredirect 时封禁并切换宿主', async () => {
+    const hosts = ['upos-sz-mirrortest01.bilivideo.com', 'upos-sz-mirrortest02.bilivideo.com'];
+    const calls: { url: string; redirect?: RequestRedirect }[] = [];
+    const nativeFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      calls.push({ url, redirect: init?.redirect });
+      if (calls.length === 1) {
+        const res = new Response(null, { status: 200 });
+        Object.defineProperty(res, 'type', { value: 'opaqueredirect' });
+        Object.defineProperty(res, 'status', { value: 0 });
+        Object.defineProperty(res, 'redirected', { value: false });
+        Object.defineProperty(res, 'url', { value: '' });
+        return res;
+      }
+      return makeFakeResponse({ redirected: false, url, bodyText: 'clean' }).res;
+    });
+
+    const w = makeFakeWindow(nativeFetch, hosts);
+    vi.stubGlobal('unsafeWindow', w);
+    const logger = createLogger(fakeLogger());
+    const core = createCore({ modules: [noP2P(logger)], console: fakeLogger(), unsafeWindow: w });
+
+    const out = await w.fetch(`https://${hosts[0]}/upgcxcode/9/9/x/x.m4s?os=upos&trid=1`);
+    expect(calls.length).toBe(2);
+    expect(calls[0].redirect).toBe('manual');
+    expect(calls[1].redirect).toBe('manual');
+    expect(new URL(calls[1].url).hostname).not.toBe(new URL(calls[0].url).hostname);
+    expect(out.type).not.toBe('opaqueredirect');
+    core.onUnload();
+  });
+
+  it('Akamai 宿主保留 redirect: follow；非视频 URL 不篡改 redirect', async () => {
+    const hosts = ['upos-hz-mirrorakam.akamaized.net'];
+    const calls: { url: string; redirect?: RequestRedirect }[] = [];
+    const nativeFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      calls.push({ url, redirect: init?.redirect });
+      return makeFakeResponse({ redirected: false, url, bodyText: 'ok' }).res;
+    });
+
+    const w = makeFakeWindow(nativeFetch, hosts);
+    vi.stubGlobal('unsafeWindow', w);
+    const logger = createLogger(fakeLogger());
+    const core = createCore({ modules: [noP2P(logger)], console: fakeLogger(), unsafeWindow: w });
+
+    await w.fetch(`https://${hosts[0]}/upgcxcode/9/9/x/x.m4s?os=upos&trid=1`);
+    await w.fetch('https://api.bilibili.com/x/web-interface/nav');
+    expect(calls[0].redirect).toBe('follow');
+    expect(calls[1].redirect).toBeUndefined();
+    core.onUnload();
+  });
 });
