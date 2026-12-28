@@ -192,4 +192,97 @@ describe('createCore 引擎', () => {
     createCore({ modules: [mod], console, unsafeWindow: w });
     expect(order).toEqual(['video', 'bangumi', 'videoOrBangumi']);
   });
+
+  it('onFetch 接管 fetch 时跳过原请求与 onResponse', async () => {
+    const w = fakeWindow();
+    const origSpy = w.fetch as ReturnType<typeof vi.fn>;
+    const onRespSpy = vi.fn(res => res);
+    const mod: ModuleMeta = {
+      name: 'takeover',
+      description: 'onFetch 接管测试',
+      any(hook) {
+        hook.onFetch(() => Promise.resolve(new Response('taken-over')));
+        hook.onResponse(onRespSpy);
+      }
+    };
+    createCore({ modules: [mod], console, unsafeWindow: w });
+    const res = await w.fetch('https://www.bilibili.com/media.m4s');
+    expect(await res.text()).toBe('taken-over');
+    expect(origSpy).not.toHaveBeenCalled();
+    expect(onRespSpy).not.toHaveBeenCalled();
+  });
+
+  it('onFetch 返回 null 时回落原 fetch 与 onResponse；抛同步异常时同样吞错回落', async () => {
+    const w = fakeWindow();
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const onRespSpy = vi.fn(async (res: Response) => new Response(`${await res.text()}-resp`));
+    const mod: ModuleMeta = {
+      name: 'fallthrough',
+      description: 'onFetch 回落测试',
+      any(hook) {
+        hook.onFetch(() => { throw new Error('sync boom'); });
+        hook.onFetch(() => null);
+        hook.onResponse(onRespSpy);
+      }
+    };
+    createCore({ modules: [mod], console, unsafeWindow: w });
+    const res = await w.fetch('https://www.bilibili.com/media.m4s');
+    expect(await res.text()).toBe('original-resp');
+    expect(onRespSpy).toHaveBeenCalledTimes(1);
+    errSpy.mockRestore();
+  });
+
+  it('onBeforeFetch 短路优先于 onFetch', async () => {
+    const w = fakeWindow();
+    const onFetchSpy = vi.fn(() => Promise.resolve(new Response('from-on-fetch')));
+    const mod: ModuleMeta = {
+      name: 'before-wins',
+      description: '优先级测试',
+      any(hook) {
+        hook.onBeforeFetch(() => new Response('from-before'));
+        hook.onFetch(onFetchSpy);
+      }
+    };
+    createCore({ modules: [mod], console, unsafeWindow: w });
+    const res = await w.fetch('https://www.bilibili.com/x');
+    expect(await res.text()).toBe('from-before');
+    expect(onFetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('传递给 onFetch/onResponse 的 $fetch 已绑定 unsafeWindow，且 onResponse 收到改写后的 fetchArgs', async () => {
+    let seenThisInFetch: unknown;
+    let seenThisInResp: unknown;
+    let seenArgsUrl: unknown;
+    const w = {
+      ...fakeWindow(),
+      fetch: vi.fn(function (this: unknown, input: RequestInfo | URL) {
+        const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+        if (url.includes('retry-from-fetch')) seenThisInFetch = this;
+        if (url.includes('retry-from-resp')) seenThisInResp = this;
+        return Promise.resolve(new Response(url));
+      })
+    } as unknown as Window & typeof globalThis;
+
+    const mod: ModuleMeta = {
+      name: 'bound-fetch',
+      description: 'bound fetch 与 finalFetchArgs 测试',
+      any(hook) {
+        hook.onBeforeFetch(() => ['https://www.bilibili.com/rewritten', undefined]);
+        hook.onFetch((_args, $fetch) => {
+          void $fetch('https://www.bilibili.com/retry-from-fetch');
+          return null;
+        });
+        hook.onResponse((resp, finalArgs, $fetch) => {
+          seenArgsUrl = finalArgs[0];
+          void $fetch('https://www.bilibili.com/retry-from-resp');
+          return resp;
+        });
+      }
+    };
+    createCore({ modules: [mod], console, unsafeWindow: w });
+    await w.fetch('https://www.bilibili.com/initial');
+    expect(seenThisInFetch).toBe(w);
+    expect(seenThisInResp).toBe(w);
+    expect(seenArgsUrl).toBe('https://www.bilibili.com/rewritten');
+  });
 });

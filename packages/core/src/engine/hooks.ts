@@ -1,13 +1,14 @@
 // Ported from SukkaW/Make-Bilibili-Great-Than-Ever-Before (MIT) © SukkaW
 import type {
   FetchArgs, XHRDetail, XHROpenArgs,
-  OnBeforeFetchHook, OnResponseHook, OnXhrOpenHook, OnAfterXhrOpenHook, OnXhrResponseHook
+  OnBeforeFetchHook, OnFetchHook, OnResponseHook, OnXhrOpenHook, OnAfterXhrOpenHook, OnXhrResponseHook
 } from '../types';
 import type { Logger } from '../logger';
 import { ErrorCounter } from '../utils/error-counter';
 
 export interface HookSets {
   onBeforeFetchHooks: Set<OnBeforeFetchHook>;
+  onFetchHooks: Set<OnFetchHook>;
   onResponseHooks: Set<OnResponseHook>;
   onXhrOpenHooks: Set<OnXhrOpenHook>;
   onAfterXhrOpenHooks: Set<OnAfterXhrOpenHook>;
@@ -16,11 +17,12 @@ export interface HookSets {
 
 export function overrideFetch(
   unsafeWindow: Window & typeof globalThis,
-  hooks: Pick<HookSets, 'onBeforeFetchHooks' | 'onResponseHooks'>,
+  hooks: Pick<HookSets, 'onBeforeFetchHooks' | 'onFetchHooks' | 'onResponseHooks'>,
   logger: Logger,
   errorCounter: ErrorCounter
 ): void {
   (($fetch: typeof fetch) => {
+    const boundFetch: typeof fetch = $fetch.bind(unsafeWindow);
     unsafeWindow.fetch = async function (this: unknown, ...$fetchArgs: FetchArgs) {
       let abortFetch = false;
       let fetchArgs: FetchArgs | { body: unknown } | null = $fetchArgs;
@@ -39,10 +41,21 @@ export function overrideFetch(
       if (abortFetch) {
         return (mockResponse as Response) ?? new Response();
       }
+      for (const onFetch of hooks.onFetchHooks) {
+        let taken: Promise<Response> | null = null;
+        try {
+          taken = onFetch(fetchArgs as FetchArgs, boundFetch);
+        } catch (e) {
+          if (errorCounter.shouldReport('on-fetch')) logger.error('Failed to run onFetch', e);
+        }
+        if (taken !== null) {
+          return taken;
+        }
+      }
       let response = await Reflect.apply($fetch, this, fetchArgs as FetchArgs);
       for (const onResponse of hooks.onResponseHooks) {
         try {
-          response = await onResponse(response, $fetchArgs, $fetch);
+          response = await onResponse(response, fetchArgs as FetchArgs, boundFetch);
         } catch (e) {
           if (errorCounter.shouldReport('on-response')) logger.error('Failed to run onResponse', e);
         }

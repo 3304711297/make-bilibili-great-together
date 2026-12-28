@@ -1,6 +1,6 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, afterEach } from 'vitest';
 // 以 Step 1 探明的实际导出为准，典型形态：
-import { isAkamaiHost, isP2PCDNDomain, isP2PRedirect, createCDNUtil } from '../src/utils/get-cdn-url';
+import { isAkamaiHost, isP2PCDNDomain, isP2PRedirect, createCDNUtil, MediaOutcome } from '../src/utils/get-cdn-url';
 import type { CdnUtilHooks } from '../src/utils/get-cdn-url';
 import type { MinimalConsole } from '../src/logger';
 
@@ -176,6 +176,112 @@ describe('pendingProbe 首载补探（Plan 5 冻结#1）', () => {
     util.markRedirectedHost('upos-sz-mirrortest01.bilivideo.com');
     const out = util.getReplacementCdnUrl('https://upos-sz-mirrortest01.bilivideo.com/upgcxcode/9/9/x/x.m4s?os=upos&trid=1', 't');
     expect(out).toContain('upos-sz-mirrortest02.bilivideo.com');
+  });
+});
+
+describe('cdnUtil 宿主冷却与排除模型', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  function setupTwoMirrors() {
+    const h1 = 'upos-sz-mirrortest01.bilivideo.com';
+    const h2 = 'upos-sz-mirrortest02.bilivideo.com';
+    const pathA = '/upgcxcode/1/1/a/a.m4s?os=upos&trid=1';
+    const pathB = '/upgcxcode/2/2/b/b.m4s?os=upos&trid=2';
+    const probe = {
+      ensureProbe: () => {},
+      getBestHost: () => ({ host: h1, expiresAt: Date.now() + 300_000 }),
+      getStatus: () => null,
+      destroy: () => {}
+    };
+    const util = createCDNUtil(logger2(), { current: { probe } });
+    util.saveAndParsePlayerInfo({
+      data: {
+        dash: {
+          video: [
+            { baseUrl: `https://${h1}${pathA}`, backup_url: [`https://${h2}${pathA}`] },
+            { baseUrl: `https://${h1}${pathB}`, backup_url: [`https://${h2}${pathB}`] }
+          ],
+          audio: []
+        }
+      }
+    }, 't');
+    return { util, h1, h2, pathA, pathB };
+  }
+
+  it('Throttled (503) 触发冷却并绕开 probe 最优宿主，过期后恢复', () => {
+    let now = 10_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { util, h1, h2, pathA } = setupTwoMirrors();
+    const url1 = `https://${h1}${pathA}`;
+    util.recordOutcome({ hostname: h1, href: url1 }, pathA, MediaOutcome.Throttled, now);
+    expect(util.isCoolingDown(h1, now)).toBe(true);
+    expect(util.getReplacementCdnUrl(url1, 't')).toContain(h2);
+
+    now += 2_001;
+    expect(util.isCoolingDown(h1, now)).toBe(false);
+    expect(util.getReplacementCdnUrl(url1, 't')).toContain(h1);
+  });
+
+  it('Refused (403) 仅排除当前签名地址 60s，Missing (404) 仅排除当前 fileKey', () => {
+    let now = 10_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { util, h1, h2, pathA, pathB } = setupTwoMirrors();
+    const urlA = `https://${h1}${pathA}`;
+    const urlB = `https://${h1}${pathB}`;
+
+    util.recordOutcome({ hostname: h1, href: urlA }, pathA, MediaOutcome.Refused, now);
+    expect(util.getReplacementCdnUrl(urlA, 't')).toContain(h2);
+    expect(util.getReplacementCdnUrl(urlB, 't')).toContain(h1);
+
+    now += 60_001;
+    expect(util.getReplacementCdnUrl(urlA, 't')).toContain(h1);
+
+    util.recordOutcome({ hostname: h1, href: urlA }, pathA, MediaOutcome.Missing, now);
+    expect(util.getReplacementCdnUrl(urlA, 't')).toContain(h2);
+    expect(util.getReplacementCdnUrl(urlB, 't')).toContain(h1);
+  });
+
+  it('NETWORK_DOWN_MS 守卫：静默 >3s 的连接失败暂不冷却，noteBytes 后重放即生效', () => {
+    let now = 10_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const { util, h1, pathA } = setupTwoMirrors();
+    const urlA = `https://${h1}${pathA}`;
+
+    util.beginFlight(now);
+    now += 3_500;
+    util.recordOutcome({ hostname: h1, href: urlA }, pathA, MediaOutcome.Network, now);
+    expect(util.isCoolingDown(h1, now)).toBe(false);
+
+    util.noteBytes(now);
+    util.recordOutcome({ hostname: h1, href: urlA }, pathA, MediaOutcome.Network, now);
+    expect(util.isCoolingDown(h1, now)).toBe(true);
+    util.endFlight();
+  });
+
+  it('单候选镜像在冷却时可回退至其他已收集的 mirror_type_upgcxcode_hosts；非媒体 URL 返回 null', () => {
+    let now = 10_000;
+    vi.spyOn(performance, 'now').mockImplementation(() => now);
+    const h1 = 'upos-sz-mirrortest01.bilivideo.com';
+    const h2 = 'upos-sz-mirrortest02.bilivideo.com';
+    const path1 = '/upgcxcode/1/1/s/s.m4s?os=upos&trid=1';
+    const path2 = '/upgcxcode/2/2/o/o.m4s?os=upos&trid=2';
+    const util = createCDNUtil(logger2());
+    util.saveAndParsePlayerInfo({
+      data: {
+        dash: {
+          video: [
+            { baseUrl: `https://${h1}${path1}` },
+            { baseUrl: `https://${h2}${path2}` }
+          ],
+          audio: []
+        }
+      }
+    }, 't');
+    util.recordOutcome({ hostname: h1, href: `https://${h1}${path1}` }, path1, MediaOutcome.ServerError, now);
+    expect(util.resolveMediaUrl(`https://${h1}${path1}`, 'fetch')?.url).toContain(h2);
+    expect(util.resolveMediaUrl('https://d1--cn-gotcha204.bilivideo.com/live-bvc/123/live_1_2.m3u8', 'fetch')).toBeNull();
   });
 });
 

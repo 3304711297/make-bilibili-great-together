@@ -22,6 +22,7 @@ function buildHook(sets: HookSets, styles: string[], _logger: Logger): MakeBilib
   return {
     addStyle(style) { styles.push(style); },
     onBeforeFetch(cb) { sets.onBeforeFetchHooks.add(cb); },
+    onFetch(cb) { sets.onFetchHooks.add(cb); },
     onResponse(cb) { sets.onResponseHooks.add(cb); },
     onXhrOpen(cb) { sets.onXhrOpenHooks.add(cb); },
     onAfterXhrOpen(cb) { sets.onAfterXhrOpenHooks.add(cb); },
@@ -86,6 +87,7 @@ export function createCore(options: CoreOptions): CoreInstance {
   const styles: string[] = [];
   const sets: HookSets = {
     onBeforeFetchHooks: new Set(),
+    onFetchHooks: new Set(),
     onResponseHooks: new Set(),
     onXhrOpenHooks: new Set(),
     onAfterXhrOpenHooks: new Set(),

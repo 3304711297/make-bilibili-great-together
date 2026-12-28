@@ -19,7 +19,7 @@ beforeAll(() => {
 
 function spyHook(): Partial<MakeBilibiliGreatTogetherHook> {
   return {
-    addStyle: () => {}, onBeforeFetch: () => {}, onResponse: () => {},
+    addStyle: () => {}, onBeforeFetch: () => {}, onFetch: () => {}, onResponse: () => {},
     onXhrOpen: () => {}, onAfterXhrOpen: () => {}, onXhrResponse: () => {},
     onlyCallOnce: (fn: () => void) => fn()
   };

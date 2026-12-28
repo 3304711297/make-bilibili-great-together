@@ -11,6 +11,11 @@ export type XHROpenArgs = Parameters<XMLHttpRequest['open']>;
 export type XHRDetailGetter = (xhr: XMLHttpRequest) => XHRDetail | undefined;
 
 export type OnBeforeFetchHook = (fetchArgs: FetchArgs) => FetchArgs | { body: unknown } | null;
+/**
+ * Return a `Promise<Response>` to take over the fetch, or `null` to let the browser send it.
+ * Runs after all `onBeforeFetch` hooks pass; returning a promise skips `onResponse` hooks.
+ */
+export type OnFetchHook = (fetchArgs: FetchArgs, $fetch: typeof fetch) => Promise<Response> | null;
 export type OnResponseHook = (response: Response, finalFetchArgs: FetchArgs, $fetch: typeof fetch) => Response | Promise<Response>;
 export type OnXhrOpenHook = (args: XHROpenArgs, xhr: XMLHttpRequest) => XHROpenArgs | null;
 export type OnAfterXhrOpenHook = (xhr: XMLHttpRequest) => void;
@@ -24,6 +29,7 @@ export interface CompatConflict {
 export interface MakeBilibiliGreatTogetherHook {
   addStyle(style: string): void;
   onBeforeFetch(cb: OnBeforeFetchHook): void;
+  onFetch(cb: OnFetchHook): void;
   onResponse(cb: OnResponseHook): void;
   onXhrOpen(cb: OnXhrOpenHook): void;
   onAfterXhrOpen(cb: OnAfterXhrOpenHook): void;
